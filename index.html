@@ -1,0 +1,917 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Lattice Poker</title>
+<meta name="claude:search" content="A solitaire poker card game: place cards from five six-card deals on a 5×5 grid, discard one card per deal, and win money for poker hands in rows, columns, the corners and center, and the discards. Drag-and-drop cards, a wild joker, live hand labels, an end-of-game multiplier and a local high score list with dates.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=DM+Sans:wght@400;500;700&family=DM+Mono:wght@500&display=swap">
+<style>
+/* Layout: phone-first single screen. Compact score rail, round strip, 5x5 lattice with row/column scores, discard row, six-card hand and controls. Every size derives from --cell, which fits both screen width and height. Deliberate light look on white. */
+:root {
+  --bg: #ffffff;
+  --table: #f3f4f7;
+  --line: #cfd3de;
+  --card: #ffffff;
+  --edge: #111111;
+  --ink: #15161c;
+  --spade: #4f9be0;
+  --heart: #e27a86;
+  --diamond: #dfa22e;
+  --club: #7c9f6a;
+  --gold: #f2b705;
+  --gold-ink: #8a6500;
+  --win: #16a06a;
+  --win-ink: #ffffff;
+  --rose: #c43c4a;
+  --muted: #666a7e;
+  --fg: #15161c;
+  --display: "Bricolage Grotesque", "Trebuchet MS", system-ui, sans-serif;
+  --body: "DM Sans", system-ui, -apple-system, sans-serif;
+  --mono: "DM Mono", ui-monospace, Menlo, monospace;
+  --vh: 100vh;
+  --hc: min(calc((100vw - 62px) / 6), 60px);   /* hand card width */
+  --dc: min(calc((100vw - 32px) / 10), 42px);   /* discard card width */
+  color-scheme: light;
+}
+@supports (height: 100dvh) { :root { --vh: 100dvh; } }
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+* { -webkit-tap-highlight-color: transparent; }
+button { touch-action: manipulation; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 10px;
+  box-sizing: border-box;
+  -webkit-text-size-adjust: 100%;
+}
+.app { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; height: calc(var(--vh) - 20px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); min-height: 560px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+h1 { font-family: var(--display); font-weight: 800; font-size: 1.35rem; margin: 0; letter-spacing: -0.02em; white-space: nowrap; }
+h1 span { color: var(--gold-ink); }
+.stats { display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+.stat { display: flex; flex-direction: column; align-items: flex-end; }
+.stat small { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.stat b { font-family: var(--mono); font-size: 1rem; }
+.stat.score b { color: var(--gold-ink); }
+
+.rounds { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.rnd { border: 1px solid var(--line); border-radius: 7px; padding: 2px 6px; display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; min-width: 0; }
+.rnd small { font-size: .6rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.rnd b { font-family: var(--mono); font-size: .78rem; color: var(--muted); overflow: hidden; }
+.rnd.now { border-color: var(--edge); }
+.rnd.now small { color: var(--fg); font-weight: 700; }
+.rnd.done b { color: var(--fg); }
+
+/* The board fills the leftover height; cells size to the smaller of its width and height */
+.board-wrap { flex: 1 1 0; min-height: 0; container-type: size; background: var(--table); border: 1px solid var(--line); border-radius: 14px; display: flex; align-items: center; justify-content: center; }
+.board {
+  --cell: min(calc((100cqw - 16px - 46px - 30px) / 5.8), calc((100cqh - 16px - 30px - 20px) / 5.75), 80px);
+  display: grid; gap: 4px;
+  grid-template-columns: repeat(5, var(--cell)) 46px calc(var(--cell) * .8);
+  /* rows stretch toward a real card shape when there is spare height */
+  grid-template-rows: repeat(5, max(calc(var(--cell) * 1.15), min(calc(var(--cell) * 1.4), calc((100cqh - 16px - 30px - 20px) / 5)))) 30px;
+}
+.cell {
+  border: 1.5px dashed var(--line); border-radius: 8px; background: rgba(255,255,255,.55);
+  padding: 0; position: relative; z-index: 1; font: inherit; color: inherit;
+  transition: border-color .15s, background .15s;
+}
+.cell.x { border: 2.5px solid var(--gold); }
+.cell.x::after { content: "×2"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 500 .72rem var(--mono); color: var(--gold-ink); pointer-events: none; }
+.cell.filled::after { content: none; }
+.armed .cell:not(.filled) { cursor: pointer; }
+@media (hover: hover) {
+  .armed .cell:not(.filled):hover { border-color: var(--edge); border-style: solid; }
+}
+.armed .cell:not(.filled):focus-visible { border-color: var(--edge); border-style: solid; outline: none; }
+.cell.filled { border: none; background: transparent; }
+.cell.mine { cursor: grab; }
+.cell.mine .card { outline: 2px dashed var(--edge); outline-offset: 1px; }
+/* Green band behind a row or column that holds a hand */
+.lineglow { position: relative; z-index: 0; margin: -3px; border-radius: 10px; pointer-events: none; mix-blend-mode: multiply; }
+.lineglow.row { background: #b1e3c4; }   /* rows: green */
+.lineglow.col { background: #b4d2f7; }   /* columns: blue; where they cross, multiply blends to teal */
+.board { isolation: isolate; }
+.cell.x.filled .card { border: 3px solid var(--gold); }
+.cell:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+.tag {
+  font-family: var(--mono); font-size: 0.62rem; color: var(--muted);
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-variant-numeric: tabular-nums; border-radius: 5px;
+}
+.tag.won { color: var(--win-ink); background: var(--win); font-weight: 700; }
+.tag.big { background: var(--gold); color: var(--ink); }
+.tag.zero { color: #a3a7b8; }
+/* Live hand labels: name over points */
+.tag.lbl { flex-direction: column; gap: 2px; line-height: 1.05; padding: 2px 0; min-width: 0; }
+.tag.lbl b { font: 700 .6rem var(--body); color: var(--fg); white-space: nowrap; }
+.tag.lbl span { font: 700 .68rem var(--mono); color: var(--win); }
+.tag.lbl.partial b { color: var(--muted); }
+.tag.lbl.partial span { color: var(--muted); }
+.tag.lbl.gold span { color: var(--gold-ink); }
+.tag.lbl.pending b, .tag.lbl.pending span { color: #b9bdca; }
+.tag.ph { font: 700 .68rem var(--mono); color: var(--gold-ink); opacity: .55; }
+
+/* Discard column: sits right of the row tags, one slot per row */
+.dslot { width: 100%; height: calc(var(--cell) * 1.06); align-self: center; border: 1.5px dashed var(--line); border-radius: 7px; padding: 0; background: var(--bg); font: inherit; color: inherit; }
+.dslot .card { --c: calc(var(--cell) * .8); border-radius: 7px; }
+.dslot.filled { border: none; background: transparent; }
+.dslot.mine { cursor: grab; }
+.dslot.mine .card { outline: 2px dashed var(--edge); outline-offset: 1px; }
+.dslot.target { cursor: pointer; border-style: solid; border-color: var(--gold-ink); }
+.dslot:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+.dcol { grid-column: 7; grid-row: 1 / 6; background: #fbf3d6; border-radius: 10px; margin: -4px; }
+.tag.dtag { color: var(--gold-ink); font-size: .58rem; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+
+/* Dragging */
+.hcard, .cell.mine, .dslot.mine { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.card.ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; box-shadow: 0 12px 26px rgba(0,0,0,.28); }
+.lifted { opacity: .25; }
+body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+.cell.drop-ok, .dslot.drop-ok { border-style: solid !important; border-color: var(--edge) !important; background: #e4e8f1 !important; }
+.hand.drop-ok { outline: 2px dashed var(--edge); outline-offset: 2px; border-radius: 10px; }
+
+.card {
+  --c: var(--cell, 60px);
+  box-sizing: border-box; width: 100%; height: 100%; border-radius: 8px; background: var(--card); color: var(--spade);
+  border: 1.5px solid var(--edge); position: relative; overflow: hidden;
+  font-family: var(--display); font-weight: 800;
+}
+.card.s1 { color: var(--heart); }
+.card.s2 { color: var(--diamond); }
+.card.s3 { color: var(--club); }
+.card .r { position: absolute; top: 5%; left: 9%; font-size: calc(var(--c) * 0.32); line-height: 1; letter-spacing: -0.04em; }
+.card .s { position: absolute; right: 8%; bottom: 4%; font-size: calc(var(--c) * 0.5); line-height: 1; }
+.card .s2 { position: absolute; top: calc(var(--c) * 0.38); left: 9%; font-size: calc(var(--c) * 0.22); line-height: 1; }
+.card.joker { background: linear-gradient(160deg, #f6cf4a, #fdeeb8); color: var(--ink); }
+.card.joker .r { font-size: calc(var(--c) * 0.22); letter-spacing: 0.06em; }
+.card.joker .s { right: auto; left: 50%; transform: translateX(-50%); bottom: 10%; font-size: calc(var(--c) * 0.6); }
+
+.handbar { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.handhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.handhead h2 { font: 700 .95rem var(--display); margin: 0; white-space: nowrap; }
+.handhead span { font-size: .8rem; color: var(--muted); text-align: right; }
+.msg:not(:empty) + #handHint { display: none; }
+/* End-of-game tally (takes the hand's place once the grid is full) */
+.tally { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 10px; align-items: center; padding: 8px 10px; min-height: calc(var(--hc) * 1.32 + 8px); background: var(--table); border: 1px solid var(--line); border-radius: 12px; }
+.t-line { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.t-line small, .t-sum small, .t-mult small { font-size: .68rem; color: var(--muted); }
+.t-line b { font: 700 1.05rem var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-line span { font: 700 .95rem var(--mono); color: var(--win); min-height: 1.2em; }
+.t-line span.none { color: var(--muted); }
+.t-sum { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.t-sum b { font: 700 1.15rem var(--mono); color: var(--gold-ink); }
+.t-mult { display: flex; flex-direction: column; align-items: center; gap: 3px; padding-left: 10px; border-left: 1px solid var(--line); }
+.t-mult b { font: 800 1.6rem/1 var(--display); color: var(--fg); }
+.pips { display: grid; grid-template-columns: repeat(5, 8px); gap: 3px; }
+.pips i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background .2s; }
+.pips i.on { background: var(--win); }
+.pop { animation: pop .45s cubic-bezier(.3,1.7,.5,1); }
+@keyframes pop { 0% { transform: scale(1); } 45% { transform: scale(1.4); color: var(--win); } 100% { transform: scale(1); } }
+.cell.bounce .card, .dslot.bounce .card { animation: lineBounce .56s cubic-bezier(.3,1.5,.5,1) var(--d, 0ms) both; }
+@keyframes lineBounce { 0% { transform: none; } 40% { transform: translateY(-13px) scale(1.08); box-shadow: 0 12px 18px rgba(0,0,0,.22); } 72% { transform: translateY(2px) scale(.99); } 100% { transform: none; } }
+.cell.miss .card { animation: lineMiss .42s ease var(--d, 0ms) both; }
+@keyframes lineMiss { 0%,100% { opacity: 1; transform: none; } 50% { opacity: .45; transform: translateX(-3px); } }
+.tag.lbl.pulse { animation: pop .5s cubic-bezier(.3,1.7,.5,1); }
+@media (prefers-reduced-motion: reduce) { .cell.bounce .card, .dslot.bounce .card, .cell.miss .card, .pop, .tag.lbl.pulse { animation: none; } }
+.hand { display: grid; grid-template-columns: repeat(6, var(--hc)); justify-content: space-between; gap: 6px; padding-top: 8px; min-height: calc(var(--hc) * 1.32 + 8px); }
+.hcard { padding: 0; border: none; background: transparent; cursor: grab; width: var(--hc); height: calc(var(--hc) * 1.32); border-radius: 8px; transition: transform .18s ease-out, opacity .18s ease-out; perspective: 700px; }
+.hcard .flip { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .38s ease-in-out; }
+.hcard .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.hcard .face.back { transform: rotateY(180deg); }
+.hcard.down .flip { transform: rotateY(180deg); }
+.hcard.waiting { opacity: 0; transform: translate(-24px, -18px) rotate(-6deg) scale(.92); }
+.hcard.dealing { cursor: default; }
+.cardback {
+  box-sizing: border-box; width: 100%; height: 100%; border-radius: 8px; border: 1.5px solid var(--edge);
+  background:
+    repeating-linear-gradient(45deg, rgba(242,183,5,.55) 0 2px, transparent 2px 7px),
+    repeating-linear-gradient(-45deg, rgba(242,183,5,.55) 0 2px, transparent 2px 7px),
+    #1d2240;
+  box-shadow: inset 0 0 0 3px #1d2240, inset 0 0 0 4px rgba(242,183,5,.8);
+}
+.hcard .card { --c: var(--hc); }
+.hcard.sel { transform: translateY(-8px); }
+.hcard.sel .card { border-width: 3px; box-shadow: 0 6px 12px rgba(0,0,0,.18); }
+.hcard:focus-visible { outline: 2px solid var(--edge); outline-offset: 3px; }
+.controls { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 6px; }
+button.btn {
+  font: 600 0.9rem var(--body); border-radius: 10px; padding: 0 8px; min-height: 44px; min-width: 0; cursor: pointer;
+  border: 1.5px solid var(--edge); background: var(--bg); color: var(--fg); white-space: nowrap;
+}
+button.btn:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+button.btn.primary { background: var(--edge); color: #ffffff; }
+button.btn:disabled { opacity: .35; cursor: not-allowed; }
+
+.msg { font-size: .8rem; color: var(--win); font-weight: 600; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg:empty { display: none; }
+.options { max-width: 560px; margin: 12px auto 0; background: var(--table); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.options h2 { font: 700 .95rem var(--display); margin: 0; }
+.hs-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.hs-clear { font: 600 .78rem var(--body); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; color: var(--muted); cursor: pointer; min-height: 32px; }
+.hs-clear.armed { border-color: var(--rose); color: var(--rose); }
+.hs-clear:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+.hs { list-style: none; margin: 0; padding: 0; font-variant-numeric: tabular-nums; }
+.hs li { display: grid; grid-template-columns: 2.2em 1fr auto; gap: 8px; align-items: baseline; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.hs li:last-child { border-bottom: none; }
+.hs .rk { font: 700 .8rem var(--mono); color: var(--muted); }
+.hs .amt { font: 700 .95rem var(--mono); color: var(--gold-ink); }
+.hs .when { font-size: .8rem; color: var(--muted); text-align: right; }
+.hs li.latest { background: #e6f5ec; border-radius: 6px; }
+.hs li.latest .rk { color: var(--win); }
+.hs-empty { font-size: .88rem; color: var(--muted); margin: 0; }
+.over .rank { font-size: .9rem; font-weight: 600; color: var(--fg); margin-top: -6px; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; cursor: pointer; font-size: .9rem; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch .track { flex: none; width: 44px; height: 26px; border-radius: 13px; background: #c9cdd8; position: relative; transition: background .15s; }
+.switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.switch input:checked + .track { background: var(--win); }
+.switch input:checked + .track::after { transform: translateX(18px); }
+.switch input:focus-visible + .track { outline: 2px solid var(--edge); outline-offset: 2px; }
+details { max-width: 560px; margin: 12px auto 0; background: var(--table); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+summary { cursor: pointer; font-weight: 700; min-height: 28px; display: flex; align-items: center; }
+.rules { color: #33364a; line-height: 1.55; font-size: .9rem; max-width: 65ch; }
+.suitkey { display: flex; gap: 10px; flex-wrap: wrap; font-size: 1.1rem; font-weight: 700; }
+.suitkey span { background: var(--card); border: 1.5px solid var(--edge); border-radius: 6px; padding: 2px 10px; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; font-variant-numeric: tabular-nums; }
+td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+td small { color: var(--muted); }
+td:last-child { text-align: right; font-family: var(--mono); color: var(--gold-ink); }
+
+.over { position: fixed; inset: 0; background: rgba(20,22,30,.45); display: flex; align-items: flex-end; justify-content: center; z-index: 5;
+  padding: 16px max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+.over .panel { background: var(--bg); border: 1.5px solid var(--edge); border-radius: 18px; padding: 18px; max-width: 420px; width: 100%; max-height: 85vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+.over h2 { font-family: var(--display); margin: 0; font-size: 1.35rem; }
+.over .big { font-family: var(--mono); font-size: 2.2rem; color: var(--gold-ink); }
+.over .note { font-size: .85rem; color: var(--rose); }
+.over .note.ok { color: var(--win); }
+.over ul { list-style: none; padding: 0; margin: 0; text-align: left; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.over li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.over li .m { color: var(--gold-ink); font-family: var(--mono); font-size: .8rem; }
+.over li.void { color: var(--muted); text-decoration: line-through; }
+.over li.sub { font-weight: 600; }
+.over li.sub .m { font-size: .95rem; }
+.over li.tot { font-weight: 700; color: var(--fg); border-bottom: none; }
+.overbtns { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
+
+@media (max-height: 720px) { .rounds { display: none; } }
+@media (max-width: 370px) {
+  h1 { font-size: 1.1rem; }
+  .stats { gap: 8px; }
+  .stat b { font-size: .9rem; }
+  button.btn { font-size: .82rem; }
+}
+@media (min-width: 600px) {
+  .over { align-items: center; }
+  h1 { font-size: 1.8rem; }
+  .stat b { font-size: 1.25rem; }
+}
+@media (prefers-reduced-motion: reduce) { .hcard .flip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .hcard, .cell { transition: none; } }
+</style>
+
+<div class="app">
+  <header>
+    <h1>Lattice <span>Poker</span></h1>
+    <div class="stats">
+      <div class="stat" id="multStat" hidden><small>Multiplier</small><b id="multNow">×1</b></div>
+      <div class="stat score"><small>Winnings</small><b id="roundPts">$0</b></div>
+      <div class="stat"><small>Best</small><b id="best">$0</b></div>
+    </div>
+  </header>
+
+
+  <div class="board-wrap"><div class="board" id="board"></div></div>
+
+  <div class="handbar">
+    <div class="handhead"><h2 id="handTitle">Your deal</h2><div class="msg" id="msg" aria-live="polite"></div><span id="handHint"></span></div>
+    <div class="hand" id="hand" data-drop="hand"></div>
+    <div class="tally" id="tally" hidden aria-live="polite">
+      <div class="t-line"><small id="tName">Scoring</small><b id="tHand">&nbsp;</b><span id="tAmt"></span></div>
+      <div class="t-sum"><small>Winnings</small><b id="tSum">$0</b></div>
+      <div class="t-mult"><b id="tMult">×1</b><div class="pips" id="tPips"></div><small id="tCount">0 of 10</small></div>
+    </div>
+    <div class="controls">
+      <button class="btn" id="discardBtn">Discard</button>
+      <button class="btn primary grow" id="nextBtn">Next deal</button>
+      <button class="btn" id="newBtn">New game</button>
+    </div>
+  </div>
+
+</div>
+
+  <section class="options" aria-label="Options">
+    <h2>Options</h2>
+    <label class="switch" for="optGlow"><span>Highlight rows and columns that hold a hand</span><input type="checkbox" id="optGlow" checked><span class="track" aria-hidden="true"></span></label>
+  </section>
+
+  <section class="options" aria-label="High scores">
+    <div class="hs-head"><h2>High scores</h2><button class="hs-clear" id="hsClear" type="button">Clear list</button></div>
+    <ol class="hs" id="hsList"></ol>
+    <p class="hs-empty" id="hsEmpty">No games yet. Finish a game and your winnings show up here.</p>
+  </section>
+
+  <details>
+    <summary>How to play &amp; hand values</summary>
+    <div class="rules">
+      <p>A game is 5 deals of 6 cards from a shuffled deck. In each deal, put 5 cards on the grid and discard 1. Drag a card from your hand onto an empty square, or onto the gold discard column on the right. You can also tap a card to pick it, then tap a square or the <b>Discard</b> button. Drop a card on another card from this deal to swap the two. Until you press <b>Next deal</b>, you can also drag this deal’s cards to another square or back to your hand, or tap them to take them back. Cards from earlier deals are locked.</p><p>Under each column and to the right of each row you can see the hand it holds so far and what it pays. The corners-and-center hand shows in the bottom corner, already doubled. The discard hand shows under the discard column, already tripled, and stays grey until all 11 grid hands have something.</p>
+      <p>After the fifth deal the grid is full and your winnings are added up. There are 12 hands:</p>
+      <ul>
+        <li>The 5 rows and 5 columns, at face value.</li>
+        <li>The four corners plus the center square (the gold squares), worth <b>double</b>.</li>
+        <li>Your 5 discards, worth <b>triple</b>. The discard hand only counts if all 11 grid hands score something.</li>
+      </ul>
+      <p>Exactly one joker shows up in every game. It is wild: in each hand it belongs to, it becomes whatever card scores best. Aces play high or low in straights.</p>
+      <p class="suitkey"><span style="color:var(--spade)">♠</span><span style="color:var(--heart)">♥</span><span style="color:var(--diamond)">♦</span><span style="color:var(--club)">♣</span></p>
+      <table>
+        <tr><td>Royal flush (10 J Q K A, one suit)</td><td>$1,000</td></tr>
+        <tr><td>Five of a kind (needs the joker)</td><td>$600</td></tr>
+        <tr><td>Straight flush</td><td>$450</td></tr>
+        <tr><td>Four of a kind</td><td>$325</td></tr>
+        <tr><td>Full house</td><td>$230</td></tr>
+        <tr><td>Straight</td><td>$180</td></tr>
+        <tr><td>Three of a kind</td><td>$125</td></tr>
+        <tr><td>Flush</td><td>$80</td></tr>
+        <tr><td>Two pair</td><td>$60</td></tr>
+        <tr><td>Pair</td><td>$5</td></tr>
+        <tr><td>No hand</td><td>$0</td></tr>
+      </table>
+      <p>While you play, your winnings show without this multiplier. At the end, each row and column is tallied in turn and the multiplier climbs as they add up: your total is multiplied by how many of the 10 rows and columns hold a hand. The corners-and-center hand and the discard hand don't count toward this.</p>
+      <table>
+        <tr><td>1–3 hands</td><td>×1</td></tr>
+        <tr><td>4–5 hands</td><td>×2</td></tr>
+        <tr><td>6 hands</td><td>×3</td></tr>
+        <tr><td>7 hands</td><td>×4</td></tr>
+        <tr><td>8 hands</td><td>×5</td></tr>
+        <tr><td>9–10 hands</td><td>×6</td></tr>
+      </table>
+    </div>
+  </details>
+
+<div class="over" id="over" hidden>
+  <div class="panel">
+    <h2 id="overTitle">Round complete</h2>
+    <div class="big" id="overScore">0</div>
+    <div class="rank" id="overRank"></div>
+    <div class="note" id="overNote"></div>
+    <ul id="overList"></ul>
+    <div class="overbtns">
+      <button class="btn" id="viewBtn">View grid</button>
+      <button class="btn primary" id="again">Next round</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 5, ROUNDS = 1, DEALS = 5, DEAL_SIZE = 6;
+const SUITS = ["♠","♥","♦","♣"];
+const SUIT_NAMES = ["spades","hearts","diamonds","clubs"];
+const RANKS = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
+const PTS = { "Pair":5, "Two pair":60, "Flush":80, "Three of a kind":125, "Straight":180, "Full house":230, "Four of a kind":325, "Straight flush":450, "Five of a kind":600, "Royal flush":1000 };
+const full = n => Number(n).toLocaleString("en-US");
+const money = n => "$"+full(n);
+// Short form for tight spots: 1,080 / 17.6k / 305k / 2.75M
+const fmt = n => n<10000 ? full(n) : n<1e6 ? (n<1e5 ? (n/1000).toFixed(1).replace(/\.0$/,"")+"k" : Math.round(n/1000)+"k") : (n/1e6).toFixed(2).replace(/0$/,"").replace(/\.0$/,"")+"M";
+const X_CELLS = [0, 4, 12, 20, 24];
+const LINES = [];
+for (let r=0;r<N;r++) LINES.push({ id:"r"+r, name:"Row "+(r+1), mult:1, cells:[...Array(N).keys()].map(c=>r*N+c) });
+for (let c=0;c<N;c++) LINES.push({ id:"c"+c, name:"Column "+(c+1), mult:1, cells:[...Array(N).keys()].map(r=>r*N+c) });
+LINES.push({ id:"x", name:"Corners + center", mult:2, cells:X_CELLS });
+
+let G, S;
+const $ = id => document.getElementById(id);
+const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
+const BEST_KEY = "lattice-money-best";
+// High scores: top 10 finished games, kept only in this browser
+const HS_KEY = "lattice-money-scores", HS_MAX = 10;
+function loadScores(){ try { const a=JSON.parse(store.get(HS_KEY)||"[]"); return Array.isArray(a) ? a.filter(e=>e && typeof e.s==="number" && typeof e.t==="number") : []; } catch(e){ return []; } }
+function addScore(score){
+  const t=Date.now();
+  const list=loadScores(); list.push({s:score, t});
+  list.sort((a,b)=> b.s-a.s || a.t-b.t);
+  const kept=list.slice(0, HS_MAX);
+  store.set(HS_KEY, JSON.stringify(kept));
+  const rank=kept.findIndex(e=>e.t===t);
+  return { rank: rank<0 ? null : rank+1, t };
+}
+const whenFmt = t => new Date(t).toLocaleString(undefined, { month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit" });
+function renderScores(latestT){
+  const list=loadScores();
+  $("hsEmpty").hidden = list.length>0;
+  $("hsClear").hidden = list.length===0;
+  $("hsList").innerHTML = list.map((e,i)=>`<li class="${e.t===latestT?"latest":""}"><span class="rk">#${i+1}</span><span class="amt">${money(e.s)}</span><span class="when">${whenFmt(e.t)}</span></li>`).join("");
+}
+
+function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+
+function newGame(){ G = { round: 1, scores: [] }; newRound(); }
+function newRound(){
+  const deck=[]; for(let s=0;s<4;s++) for(let r=0;r<13;r++) deck.push({r,s});
+  shuffle(deck);
+  // Cards are drawn from the end. Put the joker in the first 30 draws so it always appears this round.
+  const k = Math.floor(Math.random()*DEALS*DEAL_SIZE);
+  deck.splice(deck.length - k, 0, { joker:true });
+  S = { deck, grid: Array(N*N).fill(null), disc: [], deal: 0, hand: [], placed: [], discarded: null, sel: 0, result: null };
+  $("over").hidden = true;
+  dealNext();
+}
+function dealNext(){
+  S.deal++;
+  S.hand = []; for(let i=0;i<DEAL_SIZE;i++) S.hand.push(S.deck.pop());
+  S.placed = []; S.discarded = null; S.sel = 0;
+  setMsg("");
+  animateDeal();
+}
+
+// Deal the six cards face down one at a time, then turn them up one at a time
+function animateDeal(){
+  const st=S, token={};
+  const finish=()=>{ st.dealing=false; if(S!==st) return; setMsg(S.hand.some(c=>c.joker) ? "The joker is in this deal." : ""); render(); };
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){ finish(); return; }
+  st.dealing=true; st.shown=0; st.flipped=0; st.dealToken=token;
+  render();
+  const DEAL_GAP=120, FLIP_GAP=170, PAUSE=220;
+  const live=()=>S===st && st.dealToken===token;
+  const cards=()=>[...$("hand").children];
+  for(let i=0;i<DEAL_SIZE;i++) setTimeout(()=>{ if(!live()) return; st.shown=i+1; cards()[i]?.classList.remove("waiting"); }, 60+i*DEAL_GAP);
+  const flipStart=60+DEAL_SIZE*DEAL_GAP+PAUSE;
+  for(let i=0;i<DEAL_SIZE;i++) setTimeout(()=>{ if(!live()) return; st.flipped=i+1; const el=cards()[i]; if(el){ el.classList.remove("down"); el.setAttribute("aria-label", cardName(st.hand[i])); } }, flipStart+i*FLIP_GAP);
+  setTimeout(()=>{ if(live()) finish(); }, flipStart+DEAL_SIZE*FLIP_GAP+250);
+}
+
+// Evaluate 5 real cards
+function evalReal(cards){
+  const counts={}; cards.forEach(c=>counts[c.r]=(counts[c.r]||0)+1);
+  const groups=Object.values(counts).sort((a,b)=>b-a);
+  const flush=cards.every(c=>c.s===cards[0].s);
+  const rs=Object.keys(counts).map(Number).sort((a,b)=>a-b);
+  let straight=false, royal=false;
+  if(rs.length===5){
+    if(rs[4]-rs[0]===4) straight=true;
+    if(rs.join()==="0,9,10,11,12"){ straight=true; royal=true; }
+  }
+  if(groups[0]===5) return "Five of a kind";
+  if(straight&&flush) return royal ? "Royal flush" : "Straight flush";
+  if(groups[0]===4) return "Four of a kind";
+  if(groups[0]===3&&groups[1]===2) return "Full house";
+  if(flush) return "Flush";
+  if(straight) return "Straight";
+  if(groups[0]===3) return "Three of a kind";
+  if(groups[0]===2&&groups[1]===2) return "Two pair";
+  if(groups[0]===2) return "Pair";
+  return null;
+}
+// Joker is wild: try every card in its place and keep the best
+function evalHand(cards){
+  const ji = cards.findIndex(c=>c.joker);
+  if(ji<0) return evalReal(cards);
+  let best=null, bestPts=0;
+  for(let s=0;s<4;s++) for(let r=0;r<13;r++){
+    const h = evalReal(cards.map((c,i)=>i===ji?{r,s}:c));
+    if(h && PTS[h]>bestPts){ best=h; bestPts=PTS[h]; }
+  }
+  return best;
+}
+
+function cardEl(c){
+  const d=document.createElement("div");
+  if(c.joker){
+    d.className="card joker";
+    d.innerHTML=`<span class="r">WILD</span><span class="s">★</span>`;
+    return d;
+  }
+  d.className="card s"+c.s;
+  d.innerHTML=`<span class="r">${RANKS[c.r]}</span><span class="s2">${SUITS[c.s]}</span><span class="s">${SUITS[c.s]}</span>`;
+  return d;
+}
+const cardName = c => c.joker ? "Joker (wild)" : RANKS[c.r]+" of "+SUIT_NAMES[c.s];
+const cardShort = c => c.joker ? "the joker" : RANKS[c.r]+SUITS[c.s];
+
+const SHORT = { "Pair":"Pair", "Two pair":"2 Pair", "Three of a kind":"Trips", "Straight":"Straight", "Flush":"Flush", "Full house":"Full Hse", "Four of a kind":"Quads", "Straight flush":"St Flush", "Five of a kind":"5 Kind", "Royal flush":"Royal" };
+
+// Best hand already made by an unfinished line (pairs, trips, quads; straights and flushes need all 5)
+function evalPartial(cards){
+  if(cards.length===N) return evalHand(cards);
+  const jokers=cards.filter(c=>c.joker).length;
+  const counts={}; cards.forEach(c=>{ if(!c.joker) counts[c.r]=(counts[c.r]||0)+1; });
+  const g=Object.values(counts).sort((a,b)=>b-a);
+  g[0]=(g[0]||0)+jokers; g[1]=g[1]||0;
+  if(g[0]>=4) return "Four of a kind";
+  if(g[0]===3) return "Three of a kind";
+  if(g[0]===2&&g[1]===2) return "Two pair";
+  if(g[0]===2) return "Pair";
+  return null;
+}
+function liveHands(){
+  const lines={}; let made=0;
+  for(const L of LINES){
+    const cards=L.cells.map(k=>S.grid[k]).filter(Boolean);
+    const hand=cards.length>=2 ? evalPartial(cards) : null;
+    lines[L.id]={ hand, pts: hand ? PTS[hand]*L.mult : 0, full: cards.length===N };
+    if(hand) made++;
+  }
+  const dh = S.disc.length>=2 ? evalPartial(S.disc) : null;
+  return { lines, made, disc:{ hand:dh, pts: dh ? PTS[dh]*3 : 0, full: S.disc.length===DEALS } };
+}
+// Points the round would score right now: every grid hand so far, plus the discards (x3) once all 11 grid hands score
+// Overall multiplier from how many of the 10 row and column hands score
+function multFor(n){ return n>=9?6 : n===8?5 : n===7?4 : n===6?3 : n>=4?2 : 1; }
+function rcCount(lines){ return LINES.filter(L=>L.id!=="x" && lines[L.id].hand).length; }
+function roundBase(live){
+  let t=0; for(const L of LINES) t+=live.lines[L.id].pts;
+  if(live.made===LINES.length) t+=live.disc.pts;
+  return t;
+}
+function roundTotal(live){ return roundBase(live)*multFor(rcCount(live.lines)); }
+function handTag(info, extra, placeholder){
+  const t=document.createElement("div"); t.className="tag lbl";
+  if(info && info.hand){
+    if(!info.full) t.classList.add("partial");
+    if(extra) t.classList.add(extra);
+    t.innerHTML=`<b>${SHORT[info.hand]}</b><span>$${info.pts<10000?info.pts:fmt(info.pts)}</span>`;
+    t.title=info.hand+", "+money(info.pts);
+  } else if(placeholder){
+    t.className="tag ph"; t.textContent=placeholder;
+  }
+  return t;
+}
+
+function render(){
+  const b=$("board"); b.innerHTML="";
+  b.classList.toggle("armed", !S.dealing && !S.result && S.hand.length>0 && S.placed.length<N);
+  const put=(el,row,col)=>{ el.style.gridRow=row; el.style.gridColumn=col; b.appendChild(el); };
+  for(let i=0;i<N*N;i++){
+    const r=Math.floor(i/N), c=i%N;
+    const btn=document.createElement("button");
+    btn.className="cell"+(X_CELLS.includes(i)?" x":""); btn.id="cell"+i;
+    const where = "row "+(r+1)+", column "+(c+1)+(X_CELLS.includes(i)?", gold square":"");
+    if(S.grid[i]){
+      btn.classList.add("filled"); btn.appendChild(cardEl(S.grid[i]));
+      if(S.placed.includes(i) && !S.result){
+        btn.classList.add("mine");
+        btn.setAttribute("aria-label","Take back "+cardName(S.grid[i])+" from "+where);
+        btn.onclick=()=>{ if(!justDragged) takeBack(i); };
+        btn.onpointerdown=e=>startDrag(e,{type:"cell",i},btn);
+        btn.dataset.drop="cell"; btn.dataset.i=i;
+      } else {
+        btn.tabIndex=-1; btn.setAttribute("aria-label", cardName(S.grid[i])+", "+where);
+      }
+    } else {
+      btn.setAttribute("aria-label","Place card at "+where);
+      btn.onclick=()=>place(i);
+      btn.dataset.drop="cell"; btn.dataset.i=i;
+    }
+    put(btn, r+1, c+1);
+  }
+  const live=liveHands();
+  for(const L of LINES){
+    if(!showGlow || L.id==="x" || !live.lines[L.id].hand) continue;
+    const g=document.createElement("div"); g.className="lineglow "+(L.id[0]==="r"?"row":"col");
+    const n=+L.id.slice(1);
+    if(L.id[0]==="r"){ g.style.gridRow=String(n+1); g.style.gridColumn="1 / "+(N+1); }
+    else { g.style.gridColumn=String(n+1); g.style.gridRow="1 / "+(N+1); }
+    b.appendChild(g);
+  }
+  for(let r=0;r<N;r++){ const tg=handTag(live.lines["r"+r]); tg.id="tag-r"+r; put(tg, r+1, N+1); }
+  for(let c=0;c<N;c++){ const tg=handTag(live.lines["c"+c]); tg.id="tag-c"+c; put(tg, N+1, c+1); }
+
+  // discard column
+  const strip=document.createElement("div"); strip.className="dcol"; b.appendChild(strip);
+  for(let i=0;i<DEALS;i++){
+    const slot=document.createElement("button"); slot.className="dslot"; slot.id="disc"+i;
+    const card=S.disc[i];
+    const isMine = !!card && i===S.disc.length-1 && !!S.discarded && !S.result;
+    const isTarget = !S.result && (isMine || (!S.discarded && i===S.disc.length && S.hand.length>0));
+    if(card){
+      slot.classList.add("filled"); slot.appendChild(cardEl(card));
+      if(isMine){ slot.classList.add("mine"); slot.setAttribute("aria-label","Take back discarded "+cardName(card)); slot.onclick=()=>{ if(!justDragged) takeBackDiscard(); }; slot.onpointerdown=e=>startDrag(e,{type:"disc"},slot); }
+      else { slot.tabIndex=-1; slot.setAttribute("aria-label","Discarded "+cardName(card)); }
+    } else if(isTarget){ slot.classList.add("target"); slot.setAttribute("aria-label","Discard the selected card"); slot.onclick=discard; }
+    else { slot.tabIndex=-1; slot.setAttribute("aria-label","Empty discard slot"); }
+    if(isTarget) slot.dataset.drop="disc";
+    put(slot, i+1, N+2);
+  }
+  // corners + center (x2) under the row labels; discards (x3) under the discard column,
+  // greyed out until all 11 grid hands have something
+  const xt=handTag(live.lines.x, "gold", "×2"); xt.title=(xt.title?xt.title+" · ":"")+"Corners + center, ×2";
+  xt.id="tag-x"; put(xt, N+1, N+1);
+  const dt=handTag(live.disc, live.made===LINES.length ? "gold" : "pending", "×3");
+  dt.title=(dt.title?dt.title+" · ":"")+"Discards, ×3"+(live.made===LINES.length?"":` (counts once all 11 grid hands score; ${live.made} of 11 now)`);
+  dt.id="tag-d"; put(dt, N+1, N+2);
+
+  // hand
+  const h=$("hand"); h.innerHTML="";
+  S.hand.forEach((c,i)=>{
+    const btn=document.createElement("button");
+    const sel = i===S.sel && !S.dealing;
+    btn.className="hcard"+(sel?" sel":"");
+    if(S.dealing){
+      btn.classList.add("dealing");
+      if(i>=S.shown) btn.classList.add("waiting");
+      if(i>=S.flipped) btn.classList.add("down");
+    }
+    btn.setAttribute("aria-label", S.dealing && i>=S.flipped ? "Face-down card" : cardName(c)+(sel?", selected":""));
+    btn.setAttribute("aria-pressed", sel);
+    const flip=document.createElement("div"); flip.className="flip";
+    const front=document.createElement("div"); front.className="face front"; front.appendChild(cardEl(c));
+    const back=document.createElement("div"); back.className="face back"; back.innerHTML='<div class="cardback"></div>';
+    flip.append(front, back); btn.appendChild(flip);
+    btn.onclick=()=>{ if(justDragged || S.dealing) return; S.sel=i; render(); };
+    btn.onpointerdown=e=>startDrag(e,{type:"hand",i},btn);
+    h.appendChild(btn);
+  });
+  const toPlace = N - S.placed.length, toDisc = S.discarded ? 0 : 1;
+  $("handTitle").textContent = S.scoring ? "Scoring…" : S.result ? "Game over" : "Deal "+S.deal+" of "+DEALS;
+  $("handHint").textContent = S.result ? "" : S.dealing ? "Dealing…" : (toPlace||toDisc) ? `Place ${toPlace} more${toDisc?" · discard 1":" · discard done"}` : "Ready for the next deal";
+  $("discardBtn").disabled = !!S.dealing || !!S.result || !!S.discarded || !S.hand.length;
+  const ready = !S.result && toPlace===0 && toDisc===0;
+  $("nextBtn").disabled = !ready && !S.result;
+  if(S.scoring){ $("nextBtn").disabled=false; }
+  $("nextBtn").textContent = S.scoring ? "Skip" : S.result ? (G.round===ROUNDS ? "Play again" : "Start round "+(G.round+1)) : S.deal===DEALS ? "Score round" : "Next deal";
+
+  const revealed = S.result && S.revealed;
+  $("roundPts").textContent = money(revealed ? S.result.total : S.result ? S.result.base : roundBase(live));
+  $("multStat").hidden = !revealed;
+  if(revealed){ $("multNow").textContent="×"+S.result.mult; $("multStat").title=S.result.rc+" of 10 row and column hands scoring"; }
+  $("best").textContent=money(S.scoring ? (G.prevBest||0) : +(store.get(BEST_KEY)||0));
+  $("hand").hidden = !!S.result;
+  $("tally").hidden = !S.result;
+}
+
+function setMsg(t){ $("msg").textContent=t; }
+function fixSel(){ if(S.sel>=S.hand.length) S.sel=S.hand.length-1; if(S.sel<0) S.sel=0; }
+
+function place(i){
+  if(S.dealing || S.result || S.grid[i] || !S.hand.length) return;
+  if(S.placed.length>=N){ setMsg("You've placed 5 cards this deal. Discard the last one."); return; }
+  const c=S.hand.splice(S.sel,1)[0];
+  S.grid[i]=c; S.placed.push(i); fixSel();
+  autoDiscard();
+  render();
+}
+function discard(){
+  if(S.dealing || S.result || S.discarded || !S.hand.length) return;
+  const c=S.hand.splice(S.sel,1)[0];
+  S.discarded=c; S.disc.push(c); fixSel();
+  setMsg("Discarded "+cardShort(c)+".");
+  render();
+}
+function autoDiscard(){
+  if(S.placed.length===N && !S.discarded && S.hand.length===1){
+    const c=S.hand.pop(); S.discarded=c; S.disc.push(c);
+    setMsg("Last card "+cardShort(c)+" went to the discards. Drag or tap it to take it back.");
+  } else setMsg("");
+}
+function takeBack(i){
+  const c=S.grid[i]; S.grid[i]=null; S.placed=S.placed.filter(x=>x!==i);
+  S.hand.push(c); S.sel=S.hand.length-1; setMsg(""); render();
+}
+function takeBackDiscard(){
+  const c=S.disc.pop(); S.discarded=null;
+  S.hand.push(c); S.sel=S.hand.length-1; setMsg(""); render();
+}
+
+function next(){
+  if(S.result){
+    if(G.round===ROUNDS) showFinal();
+    else { G.round++; newRound(); }
+    return;
+  }
+  if(S.placed.length<N || !S.discarded) return;
+  if(S.deal<DEALS) dealNext(); else scoreRound();
+}
+
+function scoreRound(){
+  const lines={};
+  let gridPts=0, scoringLines=0;
+  for(const L of LINES){
+    const hand=evalHand(L.cells.map(k=>S.grid[k]));
+    const pts=hand ? PTS[hand]*L.mult : 0;
+    lines[L.id]={hand,pts}; gridPts+=pts; if(hand) scoringLines++;
+  }
+  const dHand=evalHand(S.disc);
+  const counts = scoringLines===LINES.length;
+  const dPts = dHand && counts ? PTS[dHand]*3 : 0;
+  const base = gridPts + dPts;
+  const rc = rcCount(lines), mult = multFor(rc);
+  const total = base * mult;
+  S.result = { lines, disc:{hand:dHand, pts:dPts, counts}, base, rc, mult, total, scoringLines };
+  G.scores.push(total);
+  render();
+  setMsg("");
+  const best=+(store.get(BEST_KEY)||0), isBest=total>best;
+  G.prevBest = best;
+  if(isBest) store.set(BEST_KEY, total);
+  G.over = true;
+  const hs=addScore(total);
+  renderScores(hs.t);
+  $("overRank").textContent = hs.rank ? `#${hs.rank} on your high score list` : "Not in your top "+HS_MAX+" this time";
+  $("overTitle").textContent = isBest ? "New best!" : "Final winnings";
+  $("overScore").textContent = money(total);
+  $("overNote").className = "note"+(counts?" ok":"");
+  $("overNote").textContent = counts ? "All 11 grid hands scored, so the discards count triple."
+    : scoringLines+" of 11 grid hands scored, so the discards don't count.";
+  $("overList").innerHTML = LINES.map(L=>{const x=lines[L.id]; return `<li><span>${L.name}: ${x.hand||"nothing"}${L.mult>1?` <span class="m">×${L.mult}</span>`:""}</span><span>${money(x.pts)}</span></li>`;}).join("")
+    + `<li class="${counts?"":"void"}"><span>Discards: ${dHand||"nothing"} <span class="m">×3</span></span><span>${money(counts?dPts:PTS[dHand]*3||0)}</span></li>`
+    + `<li class="sub"><span>Subtotal</span><span>${money(base)}</span></li>`
+    + `<li class="sub"><span>Multiplier: ${rc} of 10 row and column hands</span><span class="m">×${mult}</span></li>`
+    + `<li class="tot"><span>Total winnings</span><span>${money(total)}</span></li>`;
+  $("again").textContent = "Play again";
+  $("viewBtn").hidden = false;
+  animateScoring();
+}
+
+// Count the board up line by line: each row and column bounces, shows its hand and value,
+// and the multiplier climbs as scoring rows and columns add up. Then the summary opens.
+function animateScoring(){
+  const st=S, R=st.result, token={};
+  st.scoring=true; st.revealed=false; st.scoreToken=token;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  render();
+  const alive=()=>S===st && st.scoreToken===token;
+  let sum=0, count=0, mult=1;
+  $("tName").textContent="Scoring"; $("tHand").innerHTML="&nbsp;"; $("tAmt").textContent=""; $("tAmt").className="";
+  $("tSum").textContent=money(0); $("tMult").textContent="×1"; $("tCount").textContent="0 of 10";
+  $("tPips").innerHTML="<i></i>".repeat(10);
+  const popEl=el=>{ if(!el) return; el.classList.remove("pop","pulse"); void el.offsetWidth; el.classList.add(el.classList.contains("tag")?"pulse":"pop"); };
+  const bounce=(ids, cls)=>ids.forEach((id,k)=>{ const el=$(id); if(!el) return; el.classList.remove("bounce","miss"); void el.offsetWidth; el.style.setProperty("--d",(k*50)+"ms"); el.classList.add(cls); });
+  const show=(name, hand, amt, none)=>{ $("tName").textContent=name; $("tHand").textContent=hand; $("tAmt").textContent=amt; $("tAmt").className=none?"none":""; };
+  const steps=[];
+  for(const L of LINES) if(L.id!=="x") steps.push({kind:"line", L});
+  steps.push({kind:"x"}, {kind:"disc"}, {kind:"final"});
+  let i=0;
+  const finish=()=>{ if(!alive()) return; st.scoreToken=null; st.scoring=false; st.revealed=true;
+    $("tName").textContent="Total winnings"; $("tHand").textContent=`${money(R.base)} × ${R.mult}`; $("tAmt").textContent="";
+    $("tSum").textContent=money(R.total); $("tMult").textContent="×"+R.mult; $("tCount").textContent=R.rc+" of 10";
+    $("tPips").innerHTML=[...Array(10)].map((_,k)=>`<i class="${k<R.rc?"on":""}"></i>`).join("");
+    render(); setTimeout(()=>{ if(S===st){ $("over").hidden=false; $("again").focus(); } }, reduce?150:500); };
+  st.skipScoring=finish;
+  const step=()=>{
+    if(!alive()) return;
+    if(i>=steps.length) return finish();
+    const sp=steps[i++]; let wait=reduce?220:640;
+    if(sp.kind==="line"){
+      const L=sp.L, x=R.lines[L.id];
+      bounce(L.cells.map(k=>"cell"+k), x.hand?"bounce":"miss");
+      if(x.hand){
+        sum+=x.pts; count++;
+        show(L.name, x.hand, "+"+money(x.pts));
+        $("tPips").children[count-1]?.classList.add("on");
+        $("tCount").textContent=count+" of 10";
+        const m=multFor(count);
+        if(m!==mult){ mult=m; $("tMult").textContent="×"+mult; popEl($("tMult")); }
+        $("tSum").textContent=money(sum); popEl($("tSum"));
+        popEl($("tag-"+L.id));
+      } else { show(L.name, "No hand", "$0", true); wait=reduce?160:380; }
+    } else if(sp.kind==="x"){
+      const x=R.lines.x;
+      bounce(X_CELLS.map(k=>"cell"+k), x.hand?"bounce":"miss");
+      if(x.hand){ sum+=x.pts; show("Corners + center ×2", x.hand, "+"+money(x.pts)); $("tSum").textContent=money(sum); popEl($("tSum")); popEl($("tag-x")); }
+      else show("Corners + center ×2", "No hand", "$0", true);
+    } else if(sp.kind==="disc"){
+      const d=R.disc;
+      bounce([...Array(DEALS).keys()].map(k=>"disc"+k), d.hand?"bounce":"miss");
+      if(d.counts && d.hand){ sum+=d.pts; show("Discards ×3", d.hand, "+"+money(d.pts)); $("tSum").textContent=money(sum); popEl($("tSum")); popEl($("tag-d")); }
+      else if(d.hand) show("Discards ×3", d.hand+" doesn't count", R.scoringLines+" of 11 grid hands", true);
+      else show("Discards ×3", "No hand", "$0", true);
+    } else {
+      show("Multiplier", `${money(R.base)} × ${R.mult}`, "= "+money(R.total));
+      $("tSum").textContent=money(R.total); popEl($("tSum")); popEl($("tMult"));
+      wait=reduce?400:1300;
+    }
+    setTimeout(step, wait);
+  };
+  setTimeout(step, reduce?100:350);
+}
+
+function showFinal(){
+  const total=G.scores.reduce((a,b)=>a+b,0);
+  const best=+(store.get(BEST_KEY)||0);
+  const isBest=total>best;
+  if(isBest) store.set(BEST_KEY, total);
+  G.over = true;
+  $("overTitle").textContent = isBest ? "New best game" : "Game over";
+  $("overScore").textContent = money(total);
+  $("overNote").textContent = "";
+  $("overList").innerHTML = G.scores.map((s,i)=>`<li><span>Round ${i+1}</span><span>${full(s)}</span></li>`).join("")
+    + `<li class="tot"><span>Total</span><span>${full(total)}</span></li>`;
+  $("again").textContent = "Play again";
+  $("over").hidden = false; $("again").focus();
+  render();
+  $("nextBtn").textContent = "Play again";
+}
+
+// ---- Drag and drop (pointer events cover mouse, touch and pen) ----
+let drag=null, ghost=null, justDragged=false;
+function srcCard(src){ return src.type==="hand" ? S.hand[src.i] : src.type==="cell" ? S.grid[src.i] : S.disc[S.disc.length-1]; }
+function startDrag(e,src,el){
+  if(S.dealing || S.result || drag || (e.pointerType==="mouse" && e.button!==0)) return;
+  drag={src,el,x0:e.clientX,y0:e.clientY,on:false,target:null};
+}
+function canDrop(src,t){
+  if(!t) return false;
+  const k=t.dataset.drop;
+  if(k==="cell"){
+    const i=+t.dataset.i;
+    if(src.type==="cell" && src.i===i) return false;
+    if(S.grid[i]) return S.placed.includes(i);          // swap with a card placed this deal
+    return src.type==="cell" || S.placed.length<N;     // move into an empty square
+  }
+  if(k==="disc") return src.type!=="disc";
+  if(k==="hand") return src.type!=="hand";
+  return false;
+}
+function findTarget(x,y){
+  // Look a little above the finger first so the square isn't hidden under it
+  for(const dy of [drag.h*0.3, 0]){
+    const hit=document.elementFromPoint(x, y-dy)?.closest("[data-drop]");
+    if(canDrop(drag.src,hit)) return hit;
+  }
+  return null;
+}
+window.addEventListener("pointermove",e=>{
+  if(!drag) return;
+  if(!drag.on){
+    if(Math.hypot(e.clientX-drag.x0, e.clientY-drag.y0) < 8) return;
+    drag.on=true;
+    const ref=$("cell0").getBoundingClientRect();
+    drag.w=ref.width; drag.h=ref.height;
+    ghost=cardEl(srcCard(drag.src)); ghost.classList.add("ghost");
+    ghost.style.width=drag.w+"px"; ghost.style.height=drag.h+"px"; ghost.style.setProperty("--c", drag.w+"px");
+    document.body.appendChild(ghost);
+    drag.el.classList.add("lifted"); document.body.classList.add("dragging");
+  }
+  e.preventDefault();
+  ghost.style.transform=`translate(${e.clientX-drag.w/2}px, ${e.clientY-drag.h*0.8}px) rotate(-3deg)`;
+  const t=findTarget(e.clientX, e.clientY);
+  if(t!==drag.target){ drag.target?.classList.remove("drop-ok"); t?.classList.add("drop-ok"); drag.target=t; }
+},{passive:false});
+function endDrag(cancel){
+  if(!drag) return;
+  const d=drag; drag=null;
+  if(!d.on) return;
+  ghost?.remove(); ghost=null;
+  document.body.classList.remove("dragging"); d.el.classList.remove("lifted");
+  d.target?.classList.remove("drop-ok");
+  justDragged=true; setTimeout(()=>{ justDragged=false; }, 60);
+  if(!cancel && d.target) dropCard(d.src, d.target);
+}
+window.addEventListener("pointerup",()=>endDrag(false));
+window.addEventListener("pointercancel",()=>endDrag(true));
+
+function takeFrom(src){
+  if(src.type==="hand"){ const c=S.hand.splice(src.i,1)[0]; fixSel(); return c; }
+  if(src.type==="cell"){ const c=S.grid[src.i]; S.grid[src.i]=null; S.placed=S.placed.filter(x=>x!==src.i); return c; }
+  const c=S.disc.pop(); S.discarded=null; return c;
+}
+function getAt(loc){ return srcCard(loc); }
+function setAt(loc,c){
+  if(loc.type==="hand") S.hand[loc.i]=c;
+  else if(loc.type==="cell") S.grid[loc.i]=c;
+  else { S.disc[S.disc.length-1]=c; S.discarded=c; }
+}
+function swap(a,b){ const ca=getAt(a), cb=getAt(b); setAt(a,cb); setAt(b,ca); setMsg("Swapped "+cardShort(ca)+" and "+cardShort(cb)+"."); }
+function dropCard(src,t){
+  const k=t.dataset.drop;
+  if(k==="cell"){
+    const i=+t.dataset.i;
+    if(S.grid[i]) swap(src,{type:"cell",i});
+    else { const c=takeFrom(src); S.grid[i]=c; S.placed.push(i); autoDiscard(); }
+  } else if(k==="disc"){
+    if(S.discarded) swap(src,{type:"disc"});
+    else { const c=takeFrom(src); S.discarded=c; S.disc.push(c); setMsg("Discarded "+cardShort(c)+"."); }
+  } else if(k==="hand"){
+    const c=takeFrom(src); S.hand.push(c); S.sel=S.hand.length-1; setMsg("");
+  }
+  render();
+}
+
+$("again").onclick = ()=>{ if(G.over) newGame(); else next(); };
+const skipOrNext = ()=>{ if(S.scoring){ S.skipScoring?.(); return; } if(G.over) newGame(); else next(); };
+$("viewBtn").onclick = ()=>{ $("over").hidden = true; $("nextBtn").focus(); };
+$("nextBtn").onclick = skipOrNext;
+$("discardBtn").onclick = discard;
+$("newBtn").onclick = newGame;
+// Options (remembered in this browser)
+let showGlow = store.get("lattice-glow") !== "off";
+$("optGlow").checked = showGlow;
+$("optGlow").onchange = e => { showGlow = e.target.checked; store.set("lattice-glow", showGlow ? "on" : "off"); render(); };
+let clearTimer=null;
+$("hsClear").onclick = e => {
+  const btn=e.currentTarget;
+  if(!btn.classList.contains("armed")){
+    btn.classList.add("armed"); btn.textContent="Tap again to clear";
+    clearTimer=setTimeout(()=>{ btn.classList.remove("armed"); btn.textContent="Clear list"; }, 3000);
+    return;
+  }
+  clearTimeout(clearTimer);
+  store.set(HS_KEY, "[]"); store.set(BEST_KEY, "0");
+  btn.classList.remove("armed"); btn.textContent="Clear list";
+  renderScores(); render();
+};
+renderScores();
+newGame();
+</script>
+
+</body></html>
